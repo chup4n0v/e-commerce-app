@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package product;
+
+service ProductService {
+    rpc GetProduct (ProductRequest) returns (ProductResponse);
+}
+
+message ProductRequest {
+    int32 id = 1;
+}
+
+message ProductResponse {
+    bool found    = 1;
+    int32 id      = 2;
+    string name   = 3;
+    string price  = 4;
+    bool is_active = 5;
+}

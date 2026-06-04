@@ -4,6 +4,7 @@ version: '3.8'
 x-shared-env: &shared-env
   SECRET_KEY: microservices-shared-secret-key-change-in-production
   DEBUG: "True"
+  ALLOWED_HOSTS: "*"
   INTERNAL_API_KEY: internal-service-secret-key
 
 x-db-creds: &db-creds
@@ -32,6 +33,8 @@ services:
   # ── User Service ───────────────────────────────────────────────────────────
   user_db:
     image: postgres:15
+    ports:
+      - "5433:5432"
     environment:
       POSTGRES_DB: user_service_db
       POSTGRES_USER: postgres
@@ -41,6 +44,8 @@ services:
 
   user_service:
     build: ./user_service
+    ports:
+      - "8001:8001"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: user_service_db
@@ -49,12 +54,15 @@ services:
     depends_on:
       - user_db
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8001 --workers 2"
+      sh -c "python manage.py makemigrations users &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8001 --workers 4 --timeout 120"
 
   # ── Product Service ────────────────────────────────────────────────────────
   product_db:
     image: postgres:15
+    ports:
+      - "5434:5432"
     environment:
       POSTGRES_DB: product_service_db
       POSTGRES_USER: postgres
@@ -64,6 +72,8 @@ services:
 
   product_service:
     build: ./product_service
+    ports:
+      - "8002:8002"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: product_service_db
@@ -72,12 +82,16 @@ services:
     depends_on:
       - product_db
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8002 --workers 2"
+      sh -c "python manage.py makemigrations products &&
+             python manage.py migrate &&
+             python manage.py run_grpc_server &
+             gunicorn config.wsgi:application --bind 0.0.0.0:8002 --workers 4"
 
   # ── Inventory Service ──────────────────────────────────────────────────────
   inventory_db:
     image: postgres:15
+    ports:
+      - "5435:5432"
     environment:
       POSTGRES_DB: inventory_service_db
       POSTGRES_USER: postgres
@@ -87,6 +101,8 @@ services:
 
   inventory_service:
     build: ./inventory_service
+    ports:
+      - "8003:8003"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: inventory_service_db
@@ -96,12 +112,15 @@ services:
     depends_on:
       - inventory_db
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8003 --workers 2"
+      sh -c "python manage.py makemigrations inventory &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8003 --workers 4"
 
   # ── Cart Service ───────────────────────────────────────────────────────────
   cart_db:
     image: postgres:15
+    ports:
+      - "5436:5432"
     environment:
       POSTGRES_DB: cart_service_db
       POSTGRES_USER: postgres
@@ -111,22 +130,28 @@ services:
 
   cart_service:
     build: ./cart_service
+    ports:
+      - "8004:8004"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: cart_service_db
       DB_HOST: cart_db
       DB_PORT: "5432"
       PRODUCT_SERVICE_URL: http://product_service:8002
+      PRODUCT_GRPC_URL: product_service:50051
     depends_on:
       - cart_db
       - product_service
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8004 --workers 2"
+      sh -c "python manage.py makemigrations cart &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8004 --workers 4"
 
   # ── Order Service ──────────────────────────────────────────────────────────
   order_db:
     image: postgres:15
+    ports:
+      - "5437:5432"
     environment:
       POSTGRES_DB: order_service_db
       POSTGRES_USER: postgres
@@ -136,6 +161,8 @@ services:
 
   order_service:
     build: ./order_service
+    ports:
+      - "8005:8005"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: order_service_db
@@ -144,18 +171,22 @@ services:
       CART_SERVICE_URL: http://cart_service:8004
       INVENTORY_SERVICE_URL: http://inventory_service:8003
       NOTIFICATION_SERVICE_URL: http://notification_service:8007
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       - order_db
       - cart_service
       - inventory_service
-      - notification_service
+      - redis
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8005 --workers 2"
+      sh -c "python manage.py makemigrations orders &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8005 --workers 4"
 
   # ── Payment Service ────────────────────────────────────────────────────────
   payment_db:
     image: postgres:15
+    ports:
+      - "5438:5432"
     environment:
       POSTGRES_DB: payment_service_db
       POSTGRES_USER: postgres
@@ -165,6 +196,8 @@ services:
 
   payment_service:
     build: ./payment_service
+    ports:
+      - "8006:8006"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: payment_service_db
@@ -173,18 +206,22 @@ services:
       ORDER_SERVICE_URL: http://order_service:8005
       INVENTORY_SERVICE_URL: http://inventory_service:8003
       NOTIFICATION_SERVICE_URL: http://notification_service:8007
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       - payment_db
       - order_service
       - inventory_service
-      - notification_service
+      - redis
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8006 --workers 2"
+      sh -c "python manage.py makemigrations payments &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8006 --workers 4"
 
   # ── Notification Service ───────────────────────────────────────────────────
   notification_db:
     image: postgres:15
+    ports:
+      - "5439:5432"
     environment:
       POSTGRES_DB: notification_service_db
       POSTGRES_USER: postgres
@@ -194,6 +231,8 @@ services:
 
   notification_service:
     build: ./notification_service
+    ports:
+      - "8007:8007"
     environment:
       <<: [*shared-env, *db-creds]
       DB_NAME: notification_service_db
@@ -202,8 +241,39 @@ services:
     depends_on:
       - notification_db
     command: >
-      sh -c "python manage.py migrate &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8007 --workers 2"
+      sh -c "python manage.py makemigrations notifications &&
+             python manage.py migrate &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8007 --workers 4"
+
+  # ── Redis Message Broker ──────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: always
+
+  # ── Notification Celery Worker ────────────────────────────────────────────
+  notification_worker:
+    build: ./notification_service
+    environment:
+      <<: [*shared-env, *db-creds]
+      DB_NAME: notification_service_db
+      DB_HOST: notification_db
+      DB_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - notification_db
+      - redis
+    command: celery -A config worker --loglevel=info --concurrency=4
+
+  # ── Locust Load Tester ────────────────────────────────────────────────────
+  locust:
+    image: locustio/locust:2.32.3
+    ports:
+      - "8090:8090"
+    volumes:
+      - ../benchmarks/microservices:/mnt/locust
+    command: -f /mnt/locust/locustfile.py --host http://nginx:80 --web-port 8090
+    depends_on:
+      - nginx
 
 volumes:
   user_db_data:

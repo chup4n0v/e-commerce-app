@@ -1,8 +1,7 @@
 """
 Seed command – payment_service
-Creates payments that correspond to orders seeded in order_service.
-
-order_id / user_id values must match order_service seed output (IDs 1-6).
+Creates 500 payments corresponding to orders seeded in order_service.
+order_id 1-500 must match order_service seed output.
 
 Usage (inside container):
     python manage.py seed_data
@@ -10,45 +9,58 @@ Usage (inside container):
 """
 
 import uuid
+import random
 from decimal import Decimal
 from django.core.management.base import BaseCommand
+from django.db import connection
 from payments.models import Payment
 
-# (order_id, user_id, amount, payment_method, status)
-PAYMENTS = [
-    (1, 2, Decimal("149.97"), "credit_card",   "completed"),
-    (2, 2, Decimal("84.96"),  "paypal",         "completed"),
-    (3, 3, Decimal("169.98"), "debit_card",     "completed"),
-    (4, 3, Decimal("99.98"),  "bank_transfer",  "pending"),
-    (5, 4, Decimal("74.98"),  "credit_card",    "completed"),
-    (6, 4, Decimal("119.98"), "paypal",         "failed"),
-]
+PAY_METHODS = ["credit_card", "debit_card", "paypal", "bank_transfer"]
+
+# Maps order status → payment status (mirrors order_service seed logic)
+STATUSES = ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled"]
+PAY_STATUS_MAP = {
+    "delivered":  "completed",
+    "shipped":    "completed",
+    "confirmed":  "completed",
+    "processing": "completed",
+    "pending":    "pending",
+    "cancelled":  "failed",
+}
+
+random.seed(42)
 
 
 class Command(BaseCommand):
-    help = "Seed payment_service with sample payments"
+    help = "Seed payment_service: 500 payments matching order_service orders"
 
     def add_arguments(self, parser):
-        parser.add_argument("--clear", action="store_true", help="Delete all payments first")
+        parser.add_argument("--clear", action="store_true", help="Truncate payments first")
 
     def handle(self, *args, **options):
         if options["clear"]:
-            Payment.objects.all().delete()
-            self.stdout.write(self.style.WARNING("Payments cleared."))
+            with connection.cursor() as cur:
+                cur.execute('TRUNCATE TABLE "payments" RESTART IDENTITY CASCADE')
+            self.stdout.write(self.style.WARNING("Payments truncated."))
 
-        for order_id, user_id, amount, method, status in PAYMENTS:
+        for i in range(500):
+            order_id   = i + 1
+            user_id    = (i % 100) + 1
+            order_status = STATUSES[i % len(STATUSES)]
+            pay_status = PAY_STATUS_MAP[order_status]
+            amount     = Decimal(str(round(random.uniform(15.00, 450.00), 2)))
+
             pay, new = Payment.objects.get_or_create(
                 order_id=order_id,
                 defaults={
                     "user_id":        user_id,
                     "amount":         amount,
-                    "payment_method": method,
-                    "status":         status,
+                    "payment_method": random.choice(PAY_METHODS),
+                    "status":         pay_status,
                     "transaction_id": str(uuid.uuid4()),
                 },
             )
-            self.stdout.write(
-                f"  {'+'if new else'~'} order_id={order_id} {method} ${amount} [{status}]"
-            )
+            if (i + 1) % 50 == 0:
+                self.stdout.write(f"  {i + 1} payments created…")
 
         self.stdout.write(self.style.SUCCESS(f"\nDone. {Payment.objects.count()} payments."))

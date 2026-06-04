@@ -66,18 +66,13 @@ def release_inventory(product_id, quantity):
 
 
 def send_notification(user_id, notification_type, message):
-    """Send a notification via notification_service."""
+    """Publish notification to Redis queue (async, non-blocking)."""
     try:
-        url = f"{settings.NOTIFICATION_SERVICE_URL}/api/notifications/internal/"
-        requests.post(
-            url,
-            json={
-                'user_id': user_id,
-                'notification_type': notification_type,
-                'message': message,
-            },
-            headers=INTERNAL_HEADERS,
-            timeout=5,
+        from celery import Celery
+        app = Celery(broker=settings.CELERY_BROKER_URL)
+        app.send_task(
+            'notifications.tasks.create_notification',
+            kwargs={'user_id': user_id, 'notification_type': notification_type, 'message': message},
         )
-    except requests.RequestException as e:
-        logger.error(f"Failed to send notification to user {user_id}: {e}")
+    except Exception as e:
+        logger.error(f"Failed to queue notification for user {user_id}: {e}")
